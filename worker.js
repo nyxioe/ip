@@ -116,7 +116,7 @@ footer{text-align:center;color:var(--muted);font-size:13px;margin-top:36px;line-
     <div id="pings"></div>
   </section>
 
-  <footer>© 2026 ip.nyxel.me<br>数据来自 Cloudflare 与公开 IP 接口，仅供参考</footer>
+  <footer><a href="/dns">DNS 解析</a> · <a href="/rules">分流规则</a> · <a href="/http-status">HTTP 状态码</a> · <a href="/availability">可用性</a> · <a href="/ct">证书透明度</a> · <a href="https://cdn.nyxel.me">CDN 节点</a><br>© 2026 ip.nyxel.me · 数据来自 Cloudflare 与公开接口，仅供参考</footer>
 </div>
 
 <script>
@@ -299,6 +299,238 @@ async function ipDetail(request, url) {
   };
 }
 
+
+// ---- 工具子页面：DNS / 分流规则 / HTTP 状态码 / 可用性 / 证书透明度 ----
+const TOOLS = [
+  ["/dns", "DNS 解析"],
+  ["/rules", "域名分流规则"],
+  ["/http-status", "HTTP 状态码"],
+  ["/availability", "网站可用性"],
+  ["/ct", "证书透明度"],
+];
+function toolPage(title, sub, body, script) {
+  const nav = TOOLS.map(([p, n]) =>
+    `<a href="${p}"${p === "/" + title.path ? ' class="on"' : ""}>${n}</a>`).join("");
+  return `<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>${title.name} | ip.nyxel.me</title>
+<style>
+:root{--bg:#0a0a0b;--card:#161618;--border:#26262a;--text:#f5f5f4;--muted:#9c9ca3;--accent:#4ade80;--red:#f87171}
+html.light{--bg:#fafaf9;--card:#fff;--border:#e7e7e4;--text:#1a1a18;--muted:#8a8a84;--accent:#16a34a;--red:#dc2626}
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+.wrap{max-width:880px;margin:0 auto;padding:24px 20px 60px}
+nav{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:30px}
+nav a{color:var(--muted);text-decoration:none;font-size:14px;padding:7px 14px;border:1px solid var(--border);border-radius:999px}
+nav a.on{color:var(--text);border-color:var(--accent)}
+h1{font-size:30px;font-weight:800;margin-bottom:8px}
+.sub{color:var(--muted);margin-bottom:24px;line-height:1.7}
+.card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:22px;margin-bottom:16px}
+.row{display:flex;gap:10px;flex-wrap:wrap}
+input,select{flex:1;min-width:180px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:10px;padding:11px 14px;font-size:14px}
+button{background:var(--accent);color:#06280f;border:none;border-radius:10px;padding:11px 22px;font-weight:650;cursor:pointer}
+table{width:100%;border-collapse:collapse;font-size:14px;margin-top:6px}
+th{text-align:left;color:var(--muted);padding:8px;border-bottom:1px solid var(--border)}
+td{padding:9px 8px;border-bottom:1px solid var(--border);vertical-align:top}
+.mono{font-family:ui-monospace,Menlo,monospace;font-size:13px;word-break:break-all}
+.muted{color:var(--muted)} .ok{color:var(--accent)} .bad{color:var(--red)}
+pre{background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:14px;overflow:auto;font-size:13px;line-height:1.7}
+footer{text-align:center;color:var(--muted);font-size:13px;margin-top:36px}
+footer a{color:var(--muted)}
+</style></head><body><div class="wrap">
+<nav><a href="/">本机 IP</a>${nav}<a href="https://cdn.nyxel.me">CDN 节点</a></nav>
+<h1>${title.name}</h1><p class="sub">${sub}</p>
+${body}
+<footer>© 2026 ip.nyxel.me</footer></div>
+<script>
+if(localStorage.getItem("theme")==="light"||(!localStorage.getItem("theme")&&matchMedia("(prefers-color-scheme: light)").matches))document.documentElement.classList.add("light");
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+${script}
+</script></body></html>`;
+}
+
+const DNS_PAGE = () => toolPage({ path: "dns", name: "DNS 解析查询" },
+  "同时用 Google 与 Cloudflare 的 DoH 查询，对比两家解析结果是否一致。",
+  `<div class="card"><div class="row">
+     <input id="d" placeholder="输入域名，如 example.com">
+     <select id="t"><option>A</option><option>AAAA</option><option>CNAME</option><option>MX</option><option>TXT</option><option>NS</option><option>SOA</option><option>CAA</option></select>
+     <button id="go">查询</button></div>
+   <div id="out"></div></div>`,
+  `async function doh(base,name,type,headers){
+     const r=await fetch(base+"?name="+encodeURIComponent(name)+"&type="+type,{headers});
+     const j=await r.json(); return j.Answer||[];
+   }
+   $("go").onclick=async()=>{
+     const name=$("d").value.trim(),type=$("t").value;
+     if(!name)return;
+     $("out").innerHTML='<p class="muted" style="margin-top:14px">查询中…</p>';
+     try{
+       const [g,c]=await Promise.all([
+         doh("https://dns.google/resolve",name,type,{}),
+         doh("https://cloudflare-dns.com/dns-query",name,type,{accept:"application/dns-json"}),
+       ]);
+       const row=(src,a)=>a.length?a.map(x=>'<tr><td>'+src+'</td><td class="mono">'+esc(x.name)+'</td><td>'+x.TTL+'</td><td class="mono">'+esc(x.data)+'</td></tr>').join("")
+         :'<tr><td>'+src+'</td><td class="muted" colspan="3">无记录</td></tr>';
+       const same=JSON.stringify(g.map(x=>x.data).sort())===JSON.stringify(c.map(x=>x.data).sort());
+       $("out").innerHTML='<p style="margin:14px 0 4px" class="'+(same?"ok":"bad")+'">'+(same?"两家解析一致":"两家解析不一致，注意污染或分区域解析")+'</p>'
+         +'<table><tr><th>来源</th><th>名称</th><th>TTL</th><th>记录</th></tr>'+row("Google",g)+row("Cloudflare",c)+"</table>";
+     }catch(e){$("out").innerHTML='<p class="bad" style="margin-top:14px">查询失败：'+esc(e.message)+"</p>";}
+   };
+   $("d").onkeydown=e=>{if(e.key==="Enter")$("go").click();};`);
+
+const RULES_PAGE = () => toolPage({ path: "rules", name: "域名分流规则" },
+  "输入域名，生成 Clash / Surge / Quantumult X / sing-box 分流规则，并查看其解析指向。",
+  `<div class="card"><div class="row">
+     <input id="d" placeholder="输入域名，如 www.youtube.com">
+     <select id="p"><option value="PROXY">走代理 PROXY</option><option value="DIRECT">直连 DIRECT</option><option value="REJECT">拒绝 REJECT</option></select>
+     <button id="go">生成</button></div>
+   <div id="out"></div></div>`,
+  `$("go").onclick=async()=>{
+     let d=$("d").value.trim().toLowerCase().replace(/^https?:\\/\\//,"").split("/")[0];
+     if(!d)return;
+     const p=$("p").value;
+     const root=d.split(".").slice(-2).join(".");
+     const lines=[
+       "# Clash / Mihomo","  - DOMAIN-SUFFIX,"+root+","+p,"  - DOMAIN,"+d+","+p,"",
+       "# Surge","DOMAIN-SUFFIX,"+root+","+p,"DOMAIN,"+d+","+p,"",
+       "# Quantumult X","host-suffix, "+root+", "+p.toLowerCase(),"host, "+d+", "+p.toLowerCase(),"",
+       "# sing-box",JSON.stringify({domain_suffix:[root],outbound:p.toLowerCase()},null,2),
+     ].join("\\n");
+     $("out").innerHTML='<pre style="margin-top:16px">'+esc(lines)+'</pre><p class="muted" id="dnsinfo" style="margin-top:12px">解析查询中…</p>';
+     try{
+       const j=await (await fetch("https://dns.google/resolve?name="+encodeURIComponent(d)+"&type=A")).json();
+       const ips=(j.Answer||[]).map(x=>x.data).join(", ")||"无 A 记录";
+       $("dnsinfo").textContent="当前解析 A 记录："+ips;
+     }catch{$("dnsinfo").textContent="解析查询失败";}
+   };
+   $("d").onkeydown=e=>{if(e.key==="Enter")$("go").click();};`);
+
+const STATUS_CODES = [
+  [100,"Continue","继续"],[101,"Switching Protocols","切换协议"],[102,"Processing","处理中"],[103,"Early Hints","早期提示"],
+  [200,"OK","成功"],[201,"Created","已创建"],[202,"Accepted","已接受"],[203,"Non-Authoritative Information","非权威信息"],
+  [204,"No Content","无内容"],[205,"Reset Content","重置内容"],[206,"Partial Content","部分内容"],[207,"Multi-Status","多状态"],
+  [208,"Already Reported","已报告"],[226,"IM Used","IM 已使用"],
+  [300,"Multiple Choices","多种选择"],[301,"Moved Permanently","永久重定向"],[302,"Found","临时重定向"],
+  [303,"See Other","查看其他"],[304,"Not Modified","未修改"],[307,"Temporary Redirect","临时重定向（保方法）"],
+  [308,"Permanent Redirect","永久重定向（保方法）"],
+  [400,"Bad Request","请求错误"],[401,"Unauthorized","未授权"],[402,"Payment Required","需付费"],[403,"Forbidden","禁止访问"],
+  [404,"Not Found","未找到"],[405,"Method Not Allowed","方法不允许"],[406,"Not Acceptable","不可接受"],
+  [407,"Proxy Authentication Required","需代理认证"],[408,"Request Timeout","请求超时"],[409,"Conflict","冲突"],
+  [410,"Gone","已消失"],[411,"Length Required","需长度"],[412,"Precondition Failed","前置条件失败"],
+  [413,"Payload Too Large","载荷过大"],[414,"URI Too Long","URI 过长"],[415,"Unsupported Media Type","媒体类型不支持"],
+  [416,"Range Not Satisfiable","范围不可满足"],[417,"Expectation Failed","期望失败"],[418,"I'm a teapot","我是茶壶"],
+  [421,"Misdirected Request","请求误导"],[422,"Unprocessable Content","内容不可处理"],[423,"Locked","已锁定"],
+  [424,"Failed Dependency","依赖失败"],[425,"Too Early","过早"],[426,"Upgrade Required","需升级"],
+  [428,"Precondition Required","需前置条件"],[429,"Too Many Requests","请求过多"],[431,"Request Header Fields Too Large","请求头过大"],
+  [451,"Unavailable For Legal Reasons","因法律原因不可用"],
+  [500,"Internal Server Error","服务器内部错误"],[501,"Not Implemented","未实现"],[502,"Bad Gateway","网关错误"],
+  [503,"Service Unavailable","服务不可用"],[504,"Gateway Timeout","网关超时"],[505,"HTTP Version Not Supported","HTTP 版本不支持"],
+  [507,"Insufficient Storage","存储不足"],[511,"Network Authentication Required","需网络认证"],
+];
+const STATUS_PAGE = () => toolPage({ path: "http-status", name: "HTTP 状态码查询" },
+  "输入状态码或关键词搜索，1xx 信息、2xx 成功、3xx 重定向、4xx 客户端错误、5xx 服务器错误。",
+  `<div class="card"><div class="row"><input id="q" placeholder="搜索，如 404 或 重定向"></div>
+   <div id="out"></div></div>`,
+  `const CODES=${JSON.stringify(STATUS_CODES)};
+   function render(q){
+     const list=CODES.filter(c=>!q||String(c[0]).includes(q)||c[1].toLowerCase().includes(q.toLowerCase())||c[2].includes(q));
+     $("out").innerHTML='<table><tr><th>状态码</th><th>英文</th><th>中文</th></tr>'
+       +list.map(c=>'<tr><td class="mono"><b>'+c[0]+'</b></td><td>'+esc(c[1])+'</td><td>'+esc(c[2])+'</td></tr>').join("")+"</table>";
+   }
+   render(""); $("q").oninput=e=>render(e.target.value.trim());`);
+
+const AVAIL_PAGE = () => toolPage({ path: "availability", name: "网站可用性检测" },
+  "从 Cloudflare 边缘节点检测目标网站状态码与响应时间。仅支持公网 http/https 地址。",
+  `<div class="card"><div class="row">
+     <input id="u" placeholder="输入网址，如 https://example.com">
+     <button id="go">检测</button></div>
+   <div id="out"></div></div>`,
+  `$("go").onclick=async()=>{
+     let u=$("u").value.trim(); if(!u)return;
+     if(!/^https?:\\/\\//.test(u))u="https://"+u;
+     $("out").innerHTML='<p class="muted" style="margin-top:14px">检测中…</p>';
+     try{
+       const j=await (await fetch("/api/check?url="+encodeURIComponent(u))).json();
+       if(j.error)throw new Error(j.error);
+       $("out").innerHTML='<table><tr><th>项目</th><th>结果</th></tr>'
+         +'<tr><td>状态</td><td class="'+(j.ok?"ok":"bad")+'">'+(j.ok?"可用":"异常")+" · HTTP "+j.status+"</td></tr>"
+         +'<tr><td>响应时间</td><td>'+j.ms+" ms</td></tr>"
+         +'<tr><td>最终地址</td><td class="mono">'+esc(j.finalUrl)+"</td></tr>"
+         +'<tr><td>服务器</td><td class="mono">'+esc(j.server||"未知")+"</td></tr></table>";
+     }catch(e){$("out").innerHTML='<p class="bad" style="margin-top:14px">检测失败：'+esc(e.message)+"</p>";}
+   };
+   $("u").onkeydown=e=>{if(e.key==="Enter")$("go").click();};`);
+
+const CT_PAGE = () => toolPage({ path: "ct", name: "证书透明度日志" },
+  "查询域名在证书透明度日志（crt.sh）中的证书签发记录，可发现子域名与异常签发。",
+  `<div class="card"><div class="row">
+     <input id="d" placeholder="输入域名，如 example.com">
+     <button id="go">查询</button></div>
+   <div id="out"></div></div>`,
+  `$("go").onclick=async()=>{
+     const d=$("d").value.trim(); if(!d)return;
+     $("out").innerHTML='<p class="muted" style="margin-top:14px">查询中，crt.sh 较慢请稍候…</p>';
+     try{
+       const j=await (await fetch("/api/ct?domain="+encodeURIComponent(d))).json();
+       if(j.error)throw new Error(j.error);
+       if(!j.length){$("out").innerHTML='<p class="muted" style="margin-top:14px">无记录</p>';return;}
+       $("out").innerHTML='<p class="muted" style="margin:14px 0 4px">共 '+j.length+' 条（显示最近 100 条）</p>'
+         +'<table><tr><th>域名</th><th>签发机构</th><th>签发时间</th><th>到期</th></tr>'
+         +j.slice(0,100).map(c=>'<tr><td class="mono">'+esc(c.name_value)+'</td><td>'+esc(c.issuer_name)+'</td><td>'+esc((c.not_before||"").slice(0,10))+'</td><td>'+esc((c.not_after||"").slice(0,10))+"</td></tr>").join("")+"</table>";
+     }catch(e){$("out").innerHTML='<p class="bad" style="margin-top:14px">查询失败：'+esc(e.message)+"</p>";}
+   };
+   $("d").onkeydown=e=>{if(e.key==="Enter")$("go").click();};`);
+
+function isPrivateHost(host) {
+  return /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|0\.|\[?::1\]?)/.test(host)
+    || host.endsWith(".local") || host.endsWith(".internal");
+}
+async function checkSite(url) {
+  let target;
+  try { target = new URL(url); } catch { return { error: "网址格式不正确" }; }
+  if (!/^https?:$/.test(target.protocol)) return { error: "只支持 http/https" };
+  if (isPrivateHost(target.hostname)) return { error: "不检测内网地址" };
+  const t0 = Date.now();
+  try {
+    const r = await fetch(target.toString(), {
+      redirect: "follow",
+      headers: { "user-agent": "ip.nyxel.me availability check" },
+      signal: AbortSignal.timeout(10000),
+    });
+    return {
+      ok: r.status < 400, status: r.status, ms: Date.now() - t0,
+      finalUrl: r.url, server: r.headers.get("server"),
+    };
+  } catch (e) {
+    return { error: "连接失败：" + e.message, ms: Date.now() - t0 };
+  }
+}
+async function ctLookup(domain) {
+  if (!/^[a-z0-9.-]+$/i.test(domain)) return { error: "域名格式不正确" };
+  try {
+    const r = await fetch("https://crt.sh/?q=" + encodeURIComponent(domain) + "&output=json", {
+      headers: { "user-agent": "ip.nyxel.me ct lookup" },
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!r.ok) return { error: "crt.sh 返回 " + r.status };
+    const list = await r.json();
+    const seen = new Set(); const out = [];
+    for (const c of list.sort((a, b) => (b.not_before || "").localeCompare(a.not_before || ""))) {
+      const key = c.name_value + c.not_before;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        name_value: c.name_value,
+        issuer_name: (c.issuer_name || "").replace(/^.*CN=/, ""),
+        not_before: c.not_before, not_after: c.not_after,
+      });
+    }
+    return out;
+  } catch (e) { return { error: e.message }; }
+}
+
 export default {
   async fetch(request) {
     const url = new URL(request.url);
@@ -310,6 +542,23 @@ export default {
           "access-control-allow-origin": "*",
           "cache-control": "no-store",
         },
+      });
+    }
+    const toolPages = {
+      "/dns": DNS_PAGE, "/rules": RULES_PAGE, "/http-status": STATUS_PAGE,
+      "/availability": AVAIL_PAGE, "/ct": CT_PAGE,
+    };
+    if (toolPages[url.pathname]) {
+      return new Response(toolPages[url.pathname](), {
+        headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" },
+      });
+    }
+    if (url.pathname === "/api/check" || url.pathname === "/api/ct") {
+      const data = url.pathname === "/api/check"
+        ? await checkSite(url.searchParams.get("url") || "")
+        : await ctLookup(url.searchParams.get("domain") || "");
+      return new Response(JSON.stringify(data), {
+        headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
       });
     }
     if (url.pathname === "/") {
