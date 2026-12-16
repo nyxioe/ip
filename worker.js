@@ -116,7 +116,7 @@ footer{text-align:center;color:var(--muted);font-size:13px;margin-top:36px;line-
     <div id="pings"></div>
   </section>
 
-  <footer><a href="/dns">DNS 解析</a> · <a href="/rules">分流规则</a> · <a href="/http-status">HTTP 状态码</a> · <a href="/availability">可用性</a> · <a href="/ct">证书透明度</a> · <a href="https://cdn.nyxel.me">CDN 节点</a><br>© 2026 ip.nyxel.me · 数据来自 Cloudflare 与公开接口，仅供参考</footer>
+  <footer><a href="/dns">DNS 解析</a> · <a href="/split-tunnel">网站分流</a> · <a href="/http-status">HTTP 状态码</a> · <a href="/availability">可用性</a> · <a href="/ct">证书透明度</a> · <a href="https://cdn.nyxel.me">CDN 节点</a><br>© 2026 ip.nyxel.me · 数据来自 Cloudflare 与公开接口，仅供参考</footer>
 </div>
 
 <script>
@@ -303,7 +303,7 @@ async function ipDetail(request, url) {
 // ---- 工具子页面：DNS / 分流规则 / HTTP 状态码 / 可用性 / 证书透明度 ----
 const TOOLS = [
   ["/dns", "DNS 解析"],
-  ["/rules", "域名分流规则"],
+  ["/split-tunnel", "网站分流"],
   ["/http-status", "HTTP 状态码"],
   ["/availability", "网站可用性"],
   ["/ct", "证书透明度"],
@@ -380,32 +380,57 @@ const DNS_PAGE = () => toolPage({ path: "dns", name: "DNS 解析查询" },
    };
    $("d").onkeydown=e=>{if(e.key==="Enter")$("go").click();};`);
 
-const RULES_PAGE = () => toolPage({ path: "rules", name: "域名分流规则" },
-  "输入域名，生成 Clash / Surge / Quantumult X / sing-box 分流规则，并查看其解析指向。",
-  `<div class="card"><div class="row">
-     <input id="d" placeholder="输入域名，如 www.youtube.com">
-     <select id="p"><option value="PROXY">走代理 PROXY</option><option value="DIRECT">直连 DIRECT</option><option value="REJECT">拒绝 REJECT</option></select>
-     <button id="go">生成</button></div>
-   <div id="out"></div></div>`,
-  `$("go").onclick=async()=>{
-     let d=$("d").value.trim().toLowerCase().replace(/^https?:\\/\\//,"").split("/")[0];
-     if(!d)return;
-     const p=$("p").value;
-     const root=d.split(".").slice(-2).join(".");
-     const lines=[
-       "# Clash / Mihomo","  - DOMAIN-SUFFIX,"+root+","+p,"  - DOMAIN,"+d+","+p,"",
-       "# Surge","DOMAIN-SUFFIX,"+root+","+p,"DOMAIN,"+d+","+p,"",
-       "# Quantumult X","host-suffix, "+root+", "+p.toLowerCase(),"host, "+d+", "+p.toLowerCase(),"",
-       "# sing-box",JSON.stringify({domain_suffix:[root],outbound:p.toLowerCase()},null,2),
-     ].join("\\n");
-     $("out").innerHTML='<pre style="margin-top:16px">'+esc(lines)+'</pre><p class="muted" id="dnsinfo" style="margin-top:12px">解析查询中…</p>';
-     try{
-       const j=await (await fetch("https://dns.google/resolve?name="+encodeURIComponent(d)+"&type=A")).json();
-       const ips=(j.Answer||[]).map(x=>x.data).join(", ")||"无 A 记录";
-       $("dnsinfo").textContent="当前解析 A 记录："+ips;
-     }catch{$("dnsinfo").textContent="解析查询失败";}
-   };
-   $("d").onkeydown=e=>{if(e.key==="Enter")$("go").click();};`);
+const SPLIT_PAGE = () => toolPage({ path: "split-tunnel", name: "网站分流测试" },
+  "使用分流代理或 Split Tunnel VPN 时，查看访问不同网站所用的出口 IP，验证分流规则是否按预期生效。打开自动检测。",
+  `<div class="card"><div id="out"><p class="muted">检测中…</p></div></div>`,
+  `const SITES=[
+    ["阿里巴巴","www.alibaba.com","国内"],["网易","www.163.com","国内"],["字节跳动","www.bytedance.com","国内"],
+    ["腾讯","www.tencent.com","国内"],["哔哩哔哩","www.bilibili.com","国内"],["百度","www.baidu.com","国内"],
+    ["Cloudflare","www.cloudflare.com","国际"],["Discord","discord.com","国际"],["X","x.com","国际"],
+    ["Medium","medium.com","国际"],["GitLab","gitlab.com","国际"],["Node.js","nodejs.org","国际"],
+    ["ChatGPT","chatgpt.com","AI"],["OpenAI","openai.com","AI"],["Claude","claude.ai","AI"],
+    ["Grok","grok.com","AI"],["Perplexity","www.perplexity.ai","AI"],
+    ["Coinbase","www.coinbase.com","Crypto"],["OKX","www.okx.com","Crypto"],
+    ["jsDelivr","cdn.jsdelivr.net","Static"],["cdnjs","cdnjs.cloudflare.com","Static"],
+    ["npm","registry.npmjs.org","Static"],["unpkg","unpkg.com","Static"],
+  ];
+  const tagColor={"国内":"#f472b6","国际":"#2dd4bf","AI":"#a78bfa","Crypto":"#fb923c","Static":"#9ca3af"};
+  $("out").innerHTML='<table><tr><th>网站</th><th>分类</th><th>出口 IP</th><th>地理位置</th></tr>'
+    +SITES.map((s,i)=>'<tr><td><b>'+esc(s[0])+'</b><br><span class="muted mono">'+esc(s[1])+'</span></td>'
+      +'<td><span style="color:'+tagColor[s[2]]+'">'+s[2]+'</span></td>'
+      +'<td class="mono" id="ip-'+i+'">检测中…</td><td id="geo-'+i+'" class="muted"></td></tr>').join("")+"</table>";
+  const geoCache={};
+  async function geo(ip){
+    if(geoCache[ip])return geoCache[ip];
+    try{
+      const j=await (await fetch("https://ipinfo.io/"+ip+"/json")).json();
+      geoCache[ip]=[j.country,j.region,j.city,j.org].filter(Boolean).join(" ");
+    }catch{geoCache[ip]="";}
+    return geoCache[ip];
+  }
+  async function probe(site,i){
+    const host=site[1];
+    try{
+      const r=await fetch("https://"+host+"/cdn-cgi/trace",{signal:AbortSignal.timeout(5000),cache:"no-store"});
+      const t=await r.text();
+      const ip=(t.match(/^ip=(.+)$/m)||[])[1];
+      if(!ip)throw new Error("no trace");
+      $("ip-"+i).textContent=ip;
+      $("geo-"+i).textContent=await geo(ip);
+    }catch{
+      // 非 Cloudflare 站点拿不到回显，退化为连通与延迟
+      const t0=performance.now();
+      const img=new Image();
+      const done=ok=>{
+        $("ip-"+i).innerHTML=ok?'<span class="muted">已连通 '+Math.round(performance.now()-t0)+' ms</span>':'<span class="bad">Load failed</span>';
+      };
+      img.onload=()=>done(true);
+      img.onerror=()=>done(performance.now()-t0<3000);
+      setTimeout(()=>done(false),6000);
+      img.src="https://"+host+"/favicon.ico?t="+Date.now();
+    }
+  }
+  SITES.forEach(probe);`);
 
 const STATUS_CODES = [
   [100,"Continue","继续"],[101,"Switching Protocols","切换协议"],[102,"Processing","处理中"],[103,"Early Hints","早期提示"],
@@ -545,7 +570,7 @@ export default {
       });
     }
     const toolPages = {
-      "/dns": DNS_PAGE, "/rules": RULES_PAGE, "/http-status": STATUS_PAGE,
+      "/dns": DNS_PAGE, "/split-tunnel": SPLIT_PAGE, "/rules": SPLIT_PAGE, "/http-status": STATUS_PAGE,
       "/availability": AVAIL_PAGE, "/ct": CT_PAGE,
     };
     if (toolPages[url.pathname]) {
